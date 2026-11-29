@@ -23,7 +23,7 @@
 
 | נתיב | תיאור |
 |------|--------|
-| `src/` | קוד המקור של התוסף (`manifest.json`, `index.html` והספריות `pdf-lib` ו-`fontkit`) |
+| `src/` | קוד המקור של התוסף (`manifest.json`, `index.html`, קובצי העזר, תיקיית `fonts` והספריות `pdf-lib`, `fontkit` ו-`jszip`) |
 | `dist/` | תיקיית הפלט של `build.sh` (לא נשמרת במאגר) |
 | `.github/workflows/` | בנייה אוטומטית של התוסף |
 | `build.sh` | סקריפט שאורז את `src/` לקובץ `.otzplugin` חדש |

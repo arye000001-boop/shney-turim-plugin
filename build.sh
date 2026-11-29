@@ -6,5 +6,5 @@ VERSION=$(python3 -c "import json;print(json.load(open(\"src/manifest.json\",enc
 OUT="dist/shney-turim-v${VERSION}.otzplugin"
 mkdir -p dist
 rm -f "$OUT"
-(cd src && zip -q -9 -X "../$OUT" index.html manifest.json fontkit.umd.min.js pdf-lib.min.js)
+(cd src && zip -q -r -9 -X "../$OUT" .)
 echo "נוצר: $OUT"
