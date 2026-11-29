@@ -5401,7 +5401,11 @@
             commentaryPanelWidth: null,
             // הצגת כותרת מקור (שם המפרש+מיקום) לפני כל קטע בחלונית המפרשים - ברירת המחדל היא
             // הצגה (true), כמו שהיה תמיד עד כה. ראו updateCommentaryShowRefsSetting/body.hide-commentary-refs.
-            commentaryShowRefs: true
+            commentaryShowRefs: true,
+            // שורת הטאבים מוסתרת (מצב מסך מלא - F11) - נשמר בין פתיחות. ראו setTabBarHiddenPref/applyTabBarHiddenPref.
+            tabBarHidden: false,
+            // סרגל הכלים העליון מוסתר (החץ הצף / Ctrl+Shift+J) - נשמר בין פתיחות
+            toolbarHidden: false
         };
         let currentSettings = { ...DEFAULT_SETTINGS };
         let drawerState = {};
@@ -5552,6 +5556,7 @@
             }
             applySettingsToCSS();
             applyPageScale();
+            applyTabBarHiddenPref();
 
             // רשת ביטחון: אם אין כלום ב-localStorage (למשל נמחק), ננסה למשוך גיבוי מ-Otzaria storage
             if (!settingsFoundLocally) {
@@ -5559,6 +5564,7 @@
                 if (fallback && typeof fallback === 'object') {
                     currentSettings = { ...DEFAULT_SETTINGS, ...fallback };
                     applySettingsToCSS();
+                    applyTabBarHiddenPref();
                 }
             }
         }
@@ -8925,6 +8931,32 @@ function preparePageWithHeader(container, pageNum, bookTitle, runningHeading) {
             return (window.top === window.self) ? 'advanced_print_settings' : 'advanced_print_settings_paneB';
         }
 
+        // שחזור מצב הסתרת שורת הטאבים מהפתיחה הקודמת (רק המצב הקוסמטי; מסך מלא אמיתי דורש פעולת משתמש)
+        function applyTabBarHiddenPref() {
+            if (window.top !== window.self) return; // לא בפאנל ב' (iframe)
+            if (currentSettings.tabBarHidden) {
+                document.body.classList.add('fullscreen-mode');
+                requestAnimationFrame(positionToolbarRevealArrow);
+            }
+            if (currentSettings.toolbarHidden) {
+                document.body.classList.add('toolbar-hidden');
+                requestAnimationFrame(positionToolbarRevealArrow);
+                requestAnimationFrame(() => { try { updateNavArrowOverlap(); } catch (e) { /* ignore */ } });
+            }
+        }
+        function setToolbarHiddenPref(hidden) {
+            if (window.top !== window.self) return;
+            if (Boolean(currentSettings.toolbarHidden) === Boolean(hidden)) return;
+            currentSettings.toolbarHidden = Boolean(hidden);
+            saveSettings();
+        }
+        function setTabBarHiddenPref(hidden) {
+            if (window.top !== window.self) return;
+            if (Boolean(currentSettings.tabBarHidden) === Boolean(hidden)) return;
+            currentSettings.tabBarHidden = Boolean(hidden);
+            saveSettings();
+        }
+
         function saveSettings() {
             const key = getSettingsStorageKey();
             try {
@@ -11024,7 +11056,22 @@ const previewArea = document.getElementById('preview-area');
             }
         }
 
+        // שחזור לשונית חלונית הניווט מהפתיחה הקודמת (ניווט/כותרות/חיפוש). לשונית הכותרות זמינה רק אחרי
+        // שהמבנים נטענו - עד אז היא ממתינה (עד 15 שניות) ומוחלת ב-setHeadingsTabAvailable.
+        let pendingRestoreRailTab = null;
+        let pendingRestoreRailTabAt = 0;
+        function applyRestoredRailTab(rail) {
+            if (rail !== 'nav' && rail !== 'headings' && rail !== 'search') return;
+            if (rail === 'headings' && !hasHeadingsTab) {
+                pendingRestoreRailTab = 'headings';
+                pendingRestoreRailTabAt = Date.now();
+                return;
+            }
+            try { switchRailTab(rail, undefined, { noRemember: true }); } catch (e) { /* ignore */ }
+        }
+
         function switchRailTab(tab, navSubTab, opts) {
+            if (!opts) pendingRestoreRailTab = null; // בחירה ידנית של המשתמש גוברת על שחזור ממתין
             const requestedTab = tab;
             // תאימות לקיצורים ישנים: ('nav','headings') פותח את לשונית הכותרות אם קיימת
             if (tab === 'nav' && navSubTab === 'headings' && hasHeadingsTab) tab = 'headings';
@@ -12247,6 +12294,11 @@ let searchDebounceTimer = null;
             hasHeadingsTab = Boolean(available);
             const railBtn = document.getElementById('rail-headings');
             if (railBtn) railBtn.style.display = hasHeadingsTab ? '' : 'none';
+            if (hasHeadingsTab && pendingRestoreRailTab === 'headings') {
+                const fresh = (Date.now() - pendingRestoreRailTabAt) < 15000;
+                pendingRestoreRailTab = null;
+                if (fresh) { try { switchRailTab('headings', undefined, { noRemember: true }); } catch (e) { /* ignore */ } }
+            }
             if (!hasHeadingsTab) {
                 const hl = document.getElementById('headings-list');
                 if (hl) hl.innerHTML = '';
@@ -15957,6 +16009,8 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     commentaryActiveSubTab: tab.commentaryActiveSubTab || null
                 };
                 if (Array.isArray(tab.activeCommentators)) out.activeCommentators = tab.activeCommentators.slice();
+                if (tab.mefarshimGroupExpandState && Object.keys(tab.mefarshimGroupExpandState).length > 0) out.mefarshimGroupExpandState = { ...tab.mefarshimGroupExpandState };
+                if (tab._commentaryScroll && Object.keys(tab._commentaryScroll).length > 0) out.commentaryScroll = { ...tab._commentaryScroll };
                 if (typeof tab.clickedParagraphIdx === 'number') out.clickedParagraphIdx = tab.clickedParagraphIdx;
                 return out;
             }
@@ -15977,6 +16031,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     activeIndex: Math.max(0, activeSaved),
                     pageScale: pageScale,
                     fitMode: activeFitMode,
+                    railTab: pendingRestoreRailTab || ((typeof currentRailTab === 'string') ? currentRailTab : null),
                     libraryPath: libraryNavPath || '/',
                     tabs: savable
                 };
@@ -16072,6 +16127,11 @@ async function paginateContent(htmlContent, targetTabIndex) {
                         if (td.range) t.range = td.range;
                         if (td.commentaryActiveSubTab && td.commentaryActiveSubTab !== 'picker') t.commentaryActiveSubTab = td.commentaryActiveSubTab;
                         if (Array.isArray(td.activeCommentators)) t.activeCommentators = td.activeCommentators.slice();
+                        if (td.mefarshimGroupExpandState && typeof td.mefarshimGroupExpandState === 'object') t.mefarshimGroupExpandState = { ...td.mefarshimGroupExpandState };
+                        if (td.commentaryScroll && typeof td.commentaryScroll === 'object') {
+                            t._commentaryScroll = { ...td.commentaryScroll };
+                            t._pendingCommentaryScroll = { ...td.commentaryScroll };
+                        }
                         if (typeof td.clickedParagraphIdx === 'number') { t.clickedParagraphIdx = td.clickedParagraphIdx; t.clickedParagraphExtra = []; }
                         return t;
                     }).filter(Boolean);
@@ -16097,6 +16157,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     built.forEach((t) => tabs.push(t));
                     activeTabIndex = -1;
                     switchTab(activeIdx);
+                    applyRestoredRailTab(st.railTab);
                     lastJson = JSON.stringify(st);
                     lineDirty = false;
 
@@ -16283,6 +16344,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
             } catch (e) { /* ignore */ }
             // התכונה הנוספת שלנו: הסתרת שורת הטאבים כדי לפנות עוד קצת מקום לתוכן
             document.body.classList.add('fullscreen-mode');
+            setTabBarHiddenPref(true);
             // שורת הטאבים נעלמת ברגע זה, כך שהסרגל העליון "עולה" - יש למקם את חץ ההסתרה/הצגה
             // מחדש כדי שיישאר דבוק לסרגל הכלים במקומו החדש ולא יישאר תלוי באוויר במיקום הישן
             requestAnimationFrame(positionToolbarRevealArrow);
@@ -16293,6 +16355,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
                 document.exitFullscreen().catch(() => {});
             }
             document.body.classList.remove('fullscreen-mode');
+            setTabBarHiddenPref(false);
             // שורת הטאבים חוזרת להופיע - יש למקם מחדש את החץ כדי שיישאר דבוק לסרגל הכלים
             requestAnimationFrame(positionToolbarRevealArrow);
         }
@@ -16309,10 +16372,12 @@ async function paginateContent(htmlContent, targetTabIndex) {
         function toggleToolbarHiddenInFullscreen() {
             if (!isInFullscreenMode()) return;
             document.body.classList.toggle('toolbar-hidden');
+            setToolbarHiddenPref(document.body.classList.contains('toolbar-hidden'));
         }
 
         function revealToolbarInFullscreen() {
             document.body.classList.remove('toolbar-hidden');
+            setToolbarHiddenPref(false);
             positionToolbarRevealArrow();
         }
 
@@ -16320,6 +16385,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
         // ל-Ctrl+Shift+J שמוגבל למצב מסך מלא בלבד
         function toggleToolbarVisibility() {
             document.body.classList.toggle('toolbar-hidden');
+            setToolbarHiddenPref(document.body.classList.contains('toolbar-hidden'));
             positionToolbarRevealArrow();
             requestAnimationFrame(updateNavArrowOverlap);
         }
@@ -16365,6 +16431,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
         document.addEventListener('fullscreenchange', () => {
             if (!document.fullscreenElement) {
                 document.body.classList.remove('fullscreen-mode');
+                setTabBarHiddenPref(false);
                 requestAnimationFrame(positionToolbarRevealArrow);
             }
         });
@@ -17506,6 +17573,49 @@ async function paginateContent(htmlContent, targetTabIndex) {
         if (subTab !== 'links') updateLinksControls(tab);
         updateCommentaryExpandAllButtonUI(tab);
         updateCommentarySearchUI(tab);
+        if (subTab !== 'picker') {
+            bindCommentaryScrollTracking(body);
+            applyPendingCommentaryScroll(tab, body, subTab);
+        }
+    }
+
+    // שמירת מיקום הגלילה של חלונית המפרשים לכל לשונית (מפרשים/קישורים/הערות), ושחזורו אחרי פתיחה מחדש.
+    // השחזור מתבצע רק כשהתוכן כבר נטען, חוזר על עצמו אם התוכן נבנה מחדש בתוך ~10 שניות מהשחזור,
+    // ומתבטל ברגע שהמשתמש מזיז את החלונית בעצמו.
+    function bindCommentaryScrollTracking(body) {
+        if (body._scrollTrackBound) return;
+        body._scrollTrackBound = true;
+        const userTookOver = () => {
+            const t = getActiveCommentaryTab();
+            if (t) t._pendingCommentaryScroll = null;
+        };
+        ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(ev => body.addEventListener(ev, userTookOver, { passive: true }));
+        body.addEventListener('scroll', () => {
+            try {
+                const t = getActiveCommentaryTab();
+                if (!t || t._restoringCommentaryScroll) return;
+                const sub = t.commentaryActiveSubTab || 'commentary';
+                if (sub === 'picker') return;
+                if (!t._commentaryScroll) t._commentaryScroll = {};
+                t._commentaryScroll[sub] = Math.round(body.scrollTop);
+            } catch (e) { /* ignore */ }
+        }, { passive: true });
+    }
+
+    function applyPendingCommentaryScroll(tab, body, subTab) {
+        try {
+            const pend = tab._pendingCommentaryScroll;
+            if (!pend || typeof pend[subTab] !== 'number') return;
+            if (!tab._pendingCommentaryDeadline) tab._pendingCommentaryDeadline = Date.now() + 10000;
+            if (Date.now() > tab._pendingCommentaryDeadline) { tab._pendingCommentaryScroll = null; return; }
+            if (body.scrollHeight - body.clientHeight < 1) return; // התוכן עדיין לא נטען
+            const target = pend[subTab];
+            tab._restoringCommentaryScroll = true;
+            body.scrollTop = target;
+            if (!tab._commentaryScroll) tab._commentaryScroll = {};
+            tab._commentaryScroll[subTab] = target;
+            setTimeout(() => { tab._restoringCommentaryScroll = false; }, 120);
+        } catch (e) { /* ignore */ }
     }
 
     // === כיווץ/הרחבה של קבוצות מפרשים/קישורים ===
