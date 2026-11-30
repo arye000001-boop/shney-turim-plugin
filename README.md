@@ -47,3 +47,10 @@
 
 - [pdf-lib](https://github.com/Hopding/pdf-lib)
 - [fontkit](https://github.com/foliojs/fontkit)
+
+## בדיקות וכלים
+
+- `tests/run.js` – בדיקות אוטומטיות ללא תלות באוצריא (תחביר, הפניות לקבצים, ניקוי HTML כולל מרוץ ומקרי קצה). הרצה: `npm install --no-save acorn && node tests/run.js`.
+- `tests/check_icon_fonts.py` – בודק שכל קוד אייקון מ-`src/icons.js` קיים בגופני החבילה. הרצה: `pip install fonttools && python3 tests/check_icon_fonts.py`.
+- `tools/subset_icon_fonts.py` – יוצר את גופני האייקונים הקטנים שב-`src/fonts` מהגופנים המלאים ב-`tools/full-fonts`. אחרי הוספת אייקון חדש ל-`src/icons.js` יש להריץ אותו ואז את הבדיקה שלמעלה.
+- הבדיקות רצות אוטומטית לפני כל בנייה ופרסום (`.github/workflows`).

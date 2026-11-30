@@ -18,6 +18,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install test dependencies
+        run: |
+          npm install --no-save --no-audit --no-fund acorn
+          pip install --quiet fonttools
+
+      - name: Run tests
+        run: |
+          node tests/run.js
+          python3 tests/check_icon_fonts.py
+
       - name: Read version from manifest
         id: ver
         run: |

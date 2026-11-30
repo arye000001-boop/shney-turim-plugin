@@ -3,10 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <title>תצוגת הדפסה מתקדמת</title>
-    <script src="pdf-lib.min.js"></script>
-    <script src="fontkit.umd.min.js"></script>
-    <script src="jszip.min.js"></script>
-    <script src="docx-export.js"></script>
+    <!-- ספריות הייצוא (pdf-lib, fontkit, jszip, docx-export) נטענות רק בעת ייצוא ל-PDF/Word - ראו ensureExportLibs -->
     
     <style>
         /* --- הגדרות משתני צבע ממשק (מבוסס API בלבד) --- */
@@ -5434,6 +5431,7 @@
         // גדולים משמעותית משאר ההגדרות, ואין טעם לגרור אותם בכל saveSettings() רגיל.
         // הבייטים משמשים ליצוא PDF; אינם קשורים לתצוגה על המסך (זו כבר עובדת דרך FontFace,
         // ראו onFontPickerFileChosen).
+        const importedFontFaces = new Map(); // שם משפחה -> FontFace שיובא (ראו registerImportedFontFace)
         let pdfExportFontBytes = null;
         let pdfExportFontName = null;
 
@@ -5490,9 +5488,7 @@
                 pdfExportFontName = name;
 
                 if (currentSettings.customFontFamily && currentSettings.customFontFamily === name) {
-                    const fontFace = new FontFace(name, pdfExportFontBytes);
-                    await fontFace.load();
-                    document.fonts.add(fontFace);
+                    await registerImportedFontFace(name, pdfExportFontBytes);
                 }
             } catch (e) {
                 console.error('שחזור גופן היצוא נכשל', e);
@@ -6997,10 +6993,35 @@ function buildBookDOM() {
             return pdfExportFontBytes ? { regular: pdfExportFontBytes, bold: null } : null;
         }
 
+        // טעינה עצלה של ספריות הייצוא (כ-1.5MB): לא נטענות ולא מנותחות בפתיחת התוסף אלא רק בלחיצה על ייצוא
+        const exportLibPromises = {};
+        function loadExportScript(src) {
+            if (!exportLibPromises[src]) {
+                exportLibPromises[src] = new Promise((resolve, reject) => {
+                    const el = document.createElement('script');
+                    el.src = src;
+                    el.onload = () => resolve();
+                    el.onerror = () => { delete exportLibPromises[src]; el.remove(); reject(new Error('נכשלה טעינת ' + src)); };
+                    document.head.appendChild(el);
+                });
+            }
+            return exportLibPromises[src];
+        }
+        async function ensureExportLibs(srcs) {
+            for (const src of srcs) await loadExportScript(src);
+        }
+
         async function exportPdfFromModal() {
             const tab = tabs[activeTabIndex];
             if (!tab || tab.isNewBookTab || !tab.cachedPreview) {
                 setPrintExportStatus('אין ספר טעון לייצוא.');
+                return;
+            }
+            setPrintExportStatus('טוען רכיבי ייצוא...');
+            try {
+                await ensureExportLibs(['pdf-lib.min.js', 'fontkit.umd.min.js']);
+            } catch (e) {
+                setPrintExportStatus('שגיאה: pdf-lib.min.js ו/או fontkit.umd.min.js לא נטענו כראוי.');
                 return;
             }
             if (typeof PDFLib === 'undefined' || typeof fontkit === 'undefined') {
@@ -7253,6 +7274,13 @@ function buildBookDOM() {
             const tab = tabs[activeTabIndex];
             if (!tab || tab.isNewBookTab || !tab.cachedPreview) {
                 setPrintExportStatus('אין ספר טעון לייצוא.');
+                return;
+            }
+            setPrintExportStatus('טוען רכיבי ייצוא...');
+            try {
+                await ensureExportLibs(['jszip.min.js', 'docx-export.js', 'fontkit.umd.min.js']);
+            } catch (e) {
+                setPrintExportStatus('שגיאה: jszip.min.js ו/או docx-export.js לא נטענו כראוי.');
                 return;
             }
             if (typeof JSZip === 'undefined' || typeof DocxExport === 'undefined') {
@@ -9296,6 +9324,19 @@ function preparePageWithHeader(container, pageNum, bookTitle, runningHeading) {
         // הבייטים לא נשמרים עבורו. בכוונה לא נשמר ל-savedFontNames הרגילה: בחירה חוזרת של אותו
         // שם דרך המסלול הרגיל (לפי שם בלבד) לא הייתה רושמת מחדש FontFace, ולכן הייתה "נשברת"
         // חזותית בטעות.
+        // רישום FontFace של גופן מיובא: בחירה חוזרת של אותו שם (אותו קובץ או גרסה חדשה שלו) מחליפה את
+        // הרישום הקודם במקום להוסיף FontFace כפול ל-document.fonts. נוגע רק בגופנים שיובאו בדרך הזו.
+        async function registerImportedFontFace(name, bytes) {
+            const face = new FontFace(name, bytes);
+            await face.load();
+            const previous = importedFontFaces.get(name);
+            if (previous) {
+                try { document.fonts.delete(previous); } catch (e) { /* ignore */ }
+            }
+            document.fonts.add(face);
+            importedFontFaces.set(name, face);
+        }
+
         async function onFontPickerFileChosen(e, target) {
             const file = e.target.files && e.target.files[0];
             if (!file) return;
@@ -9303,9 +9344,7 @@ function preparePageWithHeader(container, pageNum, bookTitle, runningHeading) {
             const displayName = file.name.replace(/\.[^.]+$/, '');
 
             try {
-                const fontFace = new FontFace(displayName, buf);
-                await fontFace.load();
-                document.fonts.add(fontFace);
+                await registerImportedFontFace(displayName, buf);
             } catch (err) {
                 console.error('רישום קובץ הגופן כ-FontFace נכשל', err);
             }
@@ -13078,8 +13117,8 @@ function searchInBook() {
                     }
                 }
             }
-            // כל הניסיונות נכשלו - מחזירים תוצאה ריקה במקום להפיל את כל תהליך המשיכה
-            return { data: '' };
+            // כל הניסיונות נכשלו - מסמנים כשל מפורש (failed) כדי שהקורא לא יפרש זאת כסוף ספר
+            return { data: '', failed: true };
         }
 
         async function fetchEntireBook(bookId, progressCallback, tabRef, range) {
@@ -13099,6 +13138,7 @@ function searchInBook() {
             let nextChunkToLaunch = 0;
             let totalChunksKnown = Infinity; // גבול עליון (לא כולל) לאינדקס הפיסה האחרונה - נקבע ברגע שמתקבלת פיסה קצרה/ריקה
             let completedCount = 0;
+            let fetchFailed = false; // פיסה נכשלה אחרי כל הניסיונות החוזרים - אין להציג ספר חלקי כאילו הוא שלם
 
             async function worker() {
                 while (true) {
@@ -13120,6 +13160,12 @@ function searchInBook() {
                     // הבקשה כבר הייתה באוויר כשהטאב נסגר - בודקים שוב מיד לאחר קבלת התשובה ולפני
                     // כתיבתה, כדי לא לעדכן results/completedCount/progressCallback עבור טאב סגור
                     if (tabRef && tabRef._closed) return;
+                    if (res && res.failed) {
+                        // כשל משיכה ≠ סוף ספר: עוצרים את כל העובדים, והשגיאה תיזרק אחרי שכולם יסיימו
+                        fetchFailed = true;
+                        totalChunksKnown = 0;
+                        return;
+                    }
                     const rawData = (res && typeof res.data === 'string') ? res.data : '';
                     // שומרים את הטקסט הגולמי כפי שהוא (ללא עיבוד) - החיבור הרציף בין הצ'אנקים מבטיח
                     // שתגית שנחתכה בדיוק על גבול צ'אנק תתאחד בחזרה לתגית שלמה ותקינה
@@ -13127,8 +13173,9 @@ function searchInBook() {
                     completedCount++;
                     if (progressCallback) progressCallback(completedCount * limit);
 
-                    if (rawData.trim() === "") {
-                        // פיסה ריקה - הספר הסתיים לפני האינדקס הזה, הפיסה הריקה עצמה לא נכללת
+                    if (rawData === "" || (rawData.trim() === "" && rawData.length < limit)) {
+                        // פיסה ריקה (או קצרה ורק רווחים) - הספר הסתיים לפני האינדקס הזה, הפיסה עצמה לא נכללת.
+                        // פיסה מלאה (באורך limit) של רווחים בלבד באמצע ספר אינה סוף ספר - ממשיכים.
                         if (chunkIndex < totalChunksKnown) totalChunksKnown = chunkIndex;
                     } else if (rawData.length < limit) {
                         // פיסה לא-ריקה אך קצרה יותר ממה שביקשנו - זהו קטע התוכן האחרון של הספר, כן נכלל
@@ -13140,6 +13187,10 @@ function searchInBook() {
             const workers = [];
             for (let i = 0; i < concurrency; i++) workers.push(worker());
             await Promise.all(workers);
+
+            if (fetchFailed && !(tabRef && tabRef._closed)) {
+                throw new Error('fetchEntireBook: משיכת הספר נכשלה (כשל בקבלת תוכן מהתוכנה)');
+            }
 
             const finalChunkCount = (totalChunksKnown === Infinity) ? nextChunkToLaunch : totalChunksKnown;
             const rawChunks = [];
@@ -16487,16 +16538,38 @@ async function paginateContent(htmlContent, targetTabIndex) {
         }
 
         function closeAllTabs() {
+            // מיקום הקריאה האחרון של הטאב הפעיל נקלט לפני הסגירה - בדיוק כמו ב-closeTab
+            const activeBefore = activeTabIndex !== -1 ? tabs[activeTabIndex] : null;
+            try {
+                if (activeBefore && !activeBefore.isNewBookTab && !activeBefore.isExternal && activeBefore.id) SessionRestore.captureActive();
+            } catch (err) { /* ignore */ }
             while (tabs.length > 0) {
                 const closedTab = tabs.pop();
-                // אותו ניקוי בדיוק כמו בסגירת טאב בודדת (ראו closeTab) - גם דגל הסגירה (כדי
-                // שמשיכה/עימוד שעדיין רצים ברקע יעצרו מיד) וגם שני השדות הכבדים (officialToc/
-                // footnotes) שספר גדול יכול להחזיק בהם הרבה זיכרון
+                // אותו ניקוי בדיוק כמו בסגירת טאב בודדת (ראו closeTab) - דגל הסגירה (כדי שמשיכה/עימוד
+                // שעדיין רצים ברקע יעצרו מיד), זכירת המיקום האחרון בספר, ושחרור כל השדות הכבדים
+                // (DOM/טקסט/תוכן עניינים/הערות) כדי שגם סגירת כל הטאבים תחזיר את הזיכרון לבסיס
                 if (closedTab) {
+                    try {
+                        if (!closedTab.isNewBookTab && !closedTab.isExternal && closedTab.id && typeof closedTab._restoreLine === 'number') {
+                            BookPositions.set(closedTab.id, closedTab._restoreLine, closedTab.bookUid);
+                        }
+                    } catch (err) { /* ignore */ }
                     closedTab._closed = true;
+                    closedTab.cachedPreview = null;
+                    closedTab.cachedPreviewFragment = null;
+                    closedTab.cachedBookViewFragment = null;
+                    closedTab.rawContent = "";
                     closedTab.officialToc = null;
                     closedTab.footnotes = null;
                 }
+            }
+            recentlyVisitedTabIds = [];
+            // תוצאות חיפוש מחזיקות הפניות לאלמנטי DOM של הטאב הפעיל שנסגר - משחררים כמו ב-closeTab
+            if (activeBefore) {
+                clearSearchHighlights();
+                currentSearchResults = [];
+                currentSearchResultIndex = -1;
+                lastSearchedQuery = null;
             }
             activeTabIndex = -1;
             openNewBookTab();
@@ -19408,6 +19481,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     var pending = otzariaRpcPending[msg.id];
                     if (!pending) return;
                     delete otzariaRpcPending[msg.id];
+                    if (pending.timer) clearTimeout(pending.timer);
                     if (msg.success) {
                         // msg.result הוא כבר ה-envelope המקורי {success, data, error} שהוחזר
                         // בפועל מה-Otzaria האמיתי בחלון העליון - מעבירים אותו כמו שהוא, כדי
@@ -19422,11 +19496,21 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     call: function (method, payload) {
                         return new Promise(function (resolve, reject) {
                             var id = 'paneB_' + (++otzariaRpcSeq) + '_' + Date.now();
-                            otzariaRpcPending[id] = { resolve: resolve, reject: reject };
+                            var entry = { resolve: resolve, reject: reject, timer: null };
+                            otzariaRpcPending[id] = entry;
+                            // בקשה שלא נענתה (למשל החלון העליון נסגר/נתקע) לא נשארת תלויה לנצח בזיכרון.
+                            // הזמן נדיב כדי לא לחתוך קריאה איטית אך תקינה.
+                            entry.timer = setTimeout(function () {
+                                if (otzariaRpcPending[id] === entry) {
+                                    delete otzariaRpcPending[id];
+                                    reject(new Error('Otzaria call timed out: ' + method));
+                                }
+                            }, 120000);
                             try {
                                 window.top.postMessage({ tag: MSG_TAG, cmd: 'otzariaCall', id: id, method: method, payload: payload }, '*');
                             } catch (e) {
                                 delete otzariaRpcPending[id];
+                                clearTimeout(entry.timer);
                                 reject(e);
                             }
                         });

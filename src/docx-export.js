@@ -20,10 +20,18 @@
   const isSpace = (c) => c === ' ' || c === '\u00a0' || c === '\n' || c === '\t';
 
   let _cv;
+  // רוחב הרווח הטבעי לפי גופן+משקל+גודל: נמדד פעם אחת לכל עבודת ייצוא (ולא מחדש לכל רווח גלוי). המטמון מתאפס
+  // בתחילת כל build/buildEditable, כך שהחלפת גופן/bytes בין ייצואים לא משאירה ערך ישן.
+  const _spaceCache = new Map();
   function naturalSpace(font) {
-    _cv = _cv || document.createElement('canvas').getContext('2d');
-    _cv.font = font;
-    return _cv.measureText(' ').width;
+    let w = _spaceCache.get(font);
+    if (w === undefined) {
+      _cv = _cv || document.createElement('canvas').getContext('2d');
+      _cv.font = font;
+      w = _cv.measureText(' ').width;
+      _spaceCache.set(font, w);
+    }
+    return w;
   }
   // ---- Unicode Bidirectional Algorithm (UAX #9) for ONE paragraph with an RTL base direction ----------------------------
   // Chrome lays the text out with this algorithm; Word decides where each bracket / punctuation mark goes from the run
@@ -555,6 +563,7 @@
 
   // ---- package ----------------------------------------------------------------------------------------
   async function build(pageEls, opts) {
+    _spaceCache.clear();
     const JSZip = opts.JSZip || g.JSZip;
     const font = opts.fontName;
     const stats = { lines: 0, empty: 0, pages: 0, skipped: 0, images: 0, tables: 0 };
@@ -1088,6 +1097,7 @@
   }
 
   async function buildEditable(pageEls, opts) {
+    _spaceCache.clear();
     const JSZip = opts.JSZip || g.JSZip;
     const font = opts.fontName;
     const stats = { paragraphs: 0, footnotes: 0, headings: 0, skipped: 0, images: 0, tables: 0, pages: pageEls.length, mode: 'edit' };
