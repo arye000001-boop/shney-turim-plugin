@@ -1008,9 +1008,11 @@
     const startSide = rtl ? 'Right' : 'Left', endSide = rtl ? 'Left' : 'Right';
 
     const cont = rows.map(() => []);
+    const cellsByRow = rows.map(() => []);                  // אינדקס שורה->תאים (במקום סינון כל התאים לכל שורה)
+    cells.forEach(k => cellsByRow[k.ri].push(k));
     const trs = [];
     rows.forEach((row, ri) => {
-      const entries = cells.filter(k => k.ri === ri).map(k => ({ s: k.s, e: k.e, cell: k })).concat(cont[ri].map(k => ({ s: k.s, e: k.e, merge: true })));
+      const entries = cellsByRow[ri].map(k => ({ s: k.s, e: k.e, cell: k })).concat(cont[ri].map(k => ({ s: k.s, e: k.e, merge: true })));
       entries.sort((x, y) => x.s - y.s);
       const seq = []; let pos = 0;
       for (const en of entries) {
@@ -1106,6 +1108,7 @@
     // ---- 1) logical blocks across all pages; paragraphs the plugin cut at a page break are joined again
     const blocks = [];
     const fnEntries = [];
+    const lastFnById = new Map();
     let hdrInfo = null;
     for (let pi = 0; pi < pageEls.length; pi++) {
       const P = pageEls[pi];
@@ -1122,9 +1125,9 @@
         if (k.classList.contains('page-footnotes-block')) {
           for (const line of k.querySelectorAll(':scope > .page-footnote-line')) {
             const id = line.getAttribute('data-fn-id') || (line.firstElementChild && line.firstElementChild.textContent.trim()) || '';
-            const prev = fnEntries.slice().reverse().find(e => e.id === id);
+            const prev = lastFnById.get(id);                  // ההערה האחרונה עם אותו מזהה (בלי העתקת כל הרשימה)
             if (line.classList.contains('page-footnote-continued') && prev) prev.lines.push(line);
-            else fnEntries.push({ id, lines: [line] });
+            else { const fe = { id, lines: [line] }; fnEntries.push(fe); lastFnById.set(id, fe); }
           }
           continue;
         }

@@ -7009,8 +7009,10 @@ function buildBookDOM() {
             }
 
             const btn = document.getElementById('print-export-pdf-btn');
+            const docxBtnLock = document.getElementById('print-export-docx-btn');
             const cancelBtn = document.querySelector('.print-export-cancel-btn');
             btn.disabled = true;
+            if (docxBtnLock) docxBtnLock.disabled = true; // מונע הפעלת ייצוא Word במקביל לייצוא PDF
             if (cancelBtn) cancelBtn.disabled = true;
             setPrintExportStatus('מכין גופן...');
 
@@ -7018,6 +7020,7 @@ function buildBookDOM() {
             if (!fontBytes) {
                 setPrintExportStatus('לא נמצא גופן לייצוא. בחר קובץ גופן דרך "גופן הספר" בהגדרות.');
                 btn.disabled = false;
+                if (docxBtnLock) docxBtnLock.disabled = false;
                 if (cancelBtn) cancelBtn.disabled = false;
                 return;
             }
@@ -7067,6 +7070,7 @@ function buildBookDOM() {
             } finally {
                 offscreen.remove();
                 btn.disabled = false;
+                if (docxBtnLock) docxBtnLock.disabled = false;
                 if (cancelBtn) cancelBtn.disabled = false;
             }
         }
@@ -9805,10 +9809,9 @@ const previewArea = document.getElementById('preview-area');
                 isDrawerOpen: false // ברירת מחדל: סרגל הניווט סגור בטאב חדש
             });
             
+            // switchTab כבר טוען את רשימת הספרים של טאב "ספר חדש" (loadNewBookList) - קריאה נוספת כאן
+            // בנתה את המסך ושלחה את אותן בקשות פעמיים.
             switchTab(newTabIndex);
-            
-            // טעינת רשימת הספרים
-            await loadNewBookList();
         }
 
         /* ==========================================================================================
@@ -12956,11 +12959,13 @@ function searchInBook() {
             const tokens = [];
             let lastIndex = 0;
             let match;
-            VALID_TAG_RE.lastIndex = 0;
+            // מופע regex מקומי לכל קריאה: ה-regex הגלובלי (/g) שומר lastIndex, ובמהלך הלולאה יש await -
+            // עבודה מקבילית אחרת (פאנל שני / טאב אחר) הייתה דורסת את המיקום ומקצרת או מכפילה טקסט.
+            const tagRe = new RegExp(VALID_TAG_RE.source, 'g');
             let opCount = 0;
             let batchStart = performance.now();
 
-            while ((match = VALID_TAG_RE.exec(text)) !== null) {
+            while ((match = tagRe.exec(text)) !== null) {
                 if (match.index > lastIndex) {
                     tokens.push({ type: 'text', value: text.slice(lastIndex, match.index) });
                 }
@@ -12974,7 +12979,7 @@ function searchInBook() {
                     tag: tagName,
                     raw
                 });
-                lastIndex = VALID_TAG_RE.lastIndex;
+                lastIndex = tagRe.lastIndex;
 
                 if (++opCount % 2000 === 0 && performance.now() - batchStart > 30) {
                     await new Promise(resolve => requestAnimationFrame(resolve));
@@ -13012,6 +13017,7 @@ function searchInBook() {
 
             const output = [];
             const stack = []; // {tag, outIdx}
+            const openCount = new Map(); // tag -> כמה פתיחות של התג נמצאות כרגע במחסנית (לזיהוי סגירה יתומה ב-O(1))
             const removedIdxs = new Set();
 
             batchStart = performance.now();
@@ -13021,12 +13027,15 @@ function searchInBook() {
                     output.push(tok.type === 'text' ? tok.value : tok.raw);
                 } else if (tok.type === 'open') {
                     stack.push({ tag: tok.tag, outIdx: output.length });
+                    openCount.set(tok.tag, (openCount.get(tok.tag) || 0) + 1);
                     output.push(tok.raw);
                 } else if (tok.type === 'close') {
                     // חיפוש תג הפתיחה התואם במחסנית (מהסוף להתחלה)
                     let foundIdx = -1;
-                    for (let s = stack.length - 1; s >= 0; s--) {
-                        if (stack[s].tag === tok.tag) { foundIdx = s; break; }
+                    if ((openCount.get(tok.tag) || 0) > 0) {
+                        for (let s = stack.length - 1; s >= 0; s--) {
+                            if (stack[s].tag === tok.tag) { foundIdx = s; break; }
+                        }
                     }
                     if (foundIdx === -1) {
                         // תג סגירה יתום, ללא פתיחה תואמת - מדלגים עליו לגמרי, לא מוצג
@@ -13034,6 +13043,9 @@ function searchInBook() {
                         // כל תג שנפתח אחרי ההתאמה ולא נסגר עדיין (קינון שבור) - מוסר לגמרי כדי לא לזהם את הטקסט
                         for (let s = stack.length - 1; s > foundIdx; s--) {
                             removedIdxs.add(stack[s].outIdx);
+                        }
+                        for (let s = stack.length - 1; s >= foundIdx; s--) {
+                            openCount.set(stack[s].tag, openCount.get(stack[s].tag) - 1);
                         }
                         stack.length = foundIdx; // מסיר עד ותוך כדי ההתאמה עצמה (שנסגרת עכשיו כהלכה)
                         output.push(tok.raw);
