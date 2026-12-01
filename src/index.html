@@ -4660,6 +4660,12 @@
                     <button class="btn-secondary" onclick="compareAllSettingsToPanels()" data-tooltip="מעתיק את כל ההגדרות מהחלונית הנוכחית לחלונית השנייה בתצוגה מפוצלת (חד-פעמי, לא משנה את החלונית הנוכחית)">השוואת כל ההגדרות</button>
                 </div>
 
+                <!-- כלי אבחון: חתימת פריסה של הספר הפתוח (מספר עמודים + גיבוב טקסט לכל עמוד) - לבדיקה שגרסה חדשה
+                     מעמדת בדיוק כמו קודמתה. אינו משנה דבר בתוסף; רק מוריד קובץ JSON. -->
+                <div style="margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--color-border-subtle);">
+                    <button class="btn-secondary" id="btn-layout-signature" onclick="exportLayoutSignature()" data-tooltip="מוריד קובץ עם חתימת הפריסה של הספר הפתוח (מספר עמודים וגיבוב טקסט לכל עמוד), להשוואה בין גרסאות של התוסף">ייצוא חתימת פריסה (לבדיקת גרסאות)</button>
+                </div>
+
                 <!-- לחצן איפוס -->
                 <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid var(--color-border-subtle);">
                     <button class="btn-secondary" onclick="resetToDefaults()" data-tooltip="אפס את כל פריסות העמודים וערכי ברירת המחדל">איפוס להגדרות ברירת מחדל</button>
@@ -5942,6 +5948,62 @@
         // כפתור "השוואת כל ההגדרות" (הגדרות > כללי, אחרי הגדרות משיכה) - משווה את כל ההגדרות
         // (כולל צבעים, גופן, שוליים, סינון שמות קדושים וכו') בין שתי החלוניות, לפי מה שמוגדר
         // בחלונית שבה נלחץ הכפתור. בדיוק כמו לעיל - החלונית הנוכחית לא משתנה, רק השנייה.
+        // חתימת פריסה: לכל עמוד - גיבוב FNV-1a של הטקסט, מספר תווים/שורות/הערות ושורות ראשונה ואחרונה.
+        // שתי גרסאות של התוסף שמעמדות את אותו ספר באותן הגדרות צריכות להפיק חתימות זהות (totalHash זהה).
+        function exportLayoutSignature() {
+            const btn = document.getElementById('btn-layout-signature');
+            const LABEL = 'ייצוא חתימת פריסה (לבדיקת גרסאות)';
+            const say = (t) => { if (btn) { btn.textContent = t; setTimeout(() => { btn.textContent = LABEL; }, 4000); } };
+            const tab = (typeof activeTabIndex !== 'undefined' && activeTabIndex !== -1) ? tabs[activeTabIndex] : null;
+            const area = document.getElementById('preview-area');
+            const pages = area ? Array.from(area.querySelectorAll('.print-page')) : [];
+            if (!tab || tab.isNewBookTab || pages.length === 0) { say('אין ספר מעומד לייצוא'); return; }
+            if (tab.isRendering) { say('העימוד עדיין רץ - נסה שוב בעוד רגע'); return; }
+            const fnv = (str) => {
+                let h = 0x811c9dc5;
+                for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+                return h.toString(16).padStart(8, '0');
+            };
+            const rows = pages.map((pg, i) => {
+                const text = (pg.textContent || '').replace(/\s+/g, ' ').trim();
+                const lines = pg.querySelectorAll('[data-line-idx]');
+                return {
+                    i,
+                    hash: fnv(text),
+                    chars: text.length,
+                    lines: lines.length,
+                    firstLine: lines.length ? lines[0].getAttribute('data-line-idx') : null,
+                    lastLine: lines.length ? lines[lines.length - 1].getAttribute('data-line-idx') : null,
+                    footnoteLines: pg.querySelectorAll('.page-footnote-line').length
+                };
+            });
+            const settings = {};
+            Object.keys(currentSettings).forEach(k => {
+                const v = currentSettings[k];
+                if (typeof v === 'string' && v.length > 200) return; // לא כולל גופנים מקודדים וכד'
+                settings[k] = v;
+            });
+            const r0 = pages[0].getBoundingClientRect();
+            const payload = {
+                tool: 'layout-signature',
+                createdAt: new Date().toISOString(),
+                book: tab.title || '',
+                bookId: (typeof tabBookId === 'function') ? tabBookId(tab) : null,
+                pageCount: pages.length,
+                pageSizePx: [Math.round(r0.width), Math.round(r0.height)],
+                totalHash: fnv(rows.map(r => r.hash + ':' + r.lines + ':' + r.footnoteLines).join('|')),
+                settings,
+                pages: rows
+            };
+            const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'layout-signature-' + String(tab.title || 'book').replace(/[\\/:*?"<>|]+/g, '_') + '.json';
+            a.click();
+            scheduleBlobUrlRelease(a.href);
+            say('נוצר קובץ: ' + pages.length + ' עמודים');
+        }
+
         function compareAllSettingsToPanels() {
             let settingsCopy;
             try {
@@ -6447,6 +6509,17 @@ function buildBookDOM() {
 
         // מחשבת את קבוצת אינדקסי העמודים (0-based) שיש לדלג עליהם, לפי הבחירה בחלונית - משותפת
         // בין "הדפסה" ו"ייצוא PDF" כדי ששתיהן יתייחסו לטווח בדיוק באותו אופן
+        // מחזיר את העמודים שנבחרו לייצוא (אותה רשימה בדיוק כמו סינון רגיל), ובנוסף מסיר מה-DOM הזמני את העמודים
+        // שלא נבחרו - כך שמדידות הפריסה והזיכרון של הייצוא נוגעים רק בטווח המבוקש ולא בכל הספר.
+        function keepOnlySelectedPages(pageElements, excludeSet) {
+            const kept = [];
+            pageElements.forEach((el, idx) => {
+                if (excludeSet.has(idx)) el.remove();
+                else kept.push(el);
+            });
+            return kept;
+        }
+
         function computeExcludedPageIndices() {
             const rangeMode = document.getElementById('print-export-range-mode').value;
             if (rangeMode !== 'custom') return null;
@@ -7068,9 +7141,7 @@ function buildBookDOM() {
 
             try {
                 let pageElements = Array.from(offscreen.querySelectorAll(':scope > .print-page'));
-                if (excludeSet) {
-                    pageElements = pageElements.filter((_, idx) => !excludeSet.has(idx));
-                }
+                if (excludeSet) pageElements = keepOnlySelectedPages(pageElements, excludeSet);
                 if (pageElements.length === 0) {
                     setPrintExportStatus('אין עמודים בטווח שנבחר.');
                     return;
@@ -7317,7 +7388,7 @@ function buildBookDOM() {
             document.body.appendChild(offscreen);
             try {
                 let pageElements = Array.from(offscreen.querySelectorAll(':scope > .print-page'));
-                if (excludeSet) pageElements = pageElements.filter((_, idx) => !excludeSet.has(idx));
+                if (excludeSet) pageElements = keepOnlySelectedPages(pageElements, excludeSet);
                 if (pageElements.length === 0) { setPrintExportStatus('אין עמודים בטווח שנבחר.'); return; }
                 await document.fonts.ready;
                 if (embedMode === 'subset' && fontPlan.fonts.length) {
@@ -15613,6 +15684,9 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     currentTab.isRendering = false;
                     return;
                 }
+                // רענון/טעינה חדשה של אותו טאב התחילה בזמן שהמשיכה הזו רצה - התוצאה הזו מיושנת ואסור לה
+                // לדרוס את rawContent/הערות/עימוד של הריצה החדשה (היא האחראית על isRendering)
+                if (currentTab._viewGen !== viewGen) return;
 
                 if (!allData) {
                     currentTab.isRendering = false;
@@ -15635,6 +15709,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
                     ? (officialToc || []).filter(it => it && typeof it.index === 'number' && rngInRange(currentTab.range, it.index))
                     : officialToc;
                 await paginateContent(contentForDisplay, targetTabIndex);
+                if (currentTab._closed || currentTab._viewGen !== viewGen) return;
 
                 // קפיצה חד-פעמית למיקום המדויק שבו היה המשתמש במסך העיון הרגיל (ראו
                 // setBookSelection) - רק אחרי שהעימוד הסתיים במלואו וכל העמודים כבר קיימים ב-DOM.
@@ -15647,6 +15722,8 @@ async function paginateContent(htmlContent, targetTabIndex) {
                 }
 
             } catch (error) {
+                // שגיאה של ריצה שכבר הוחלפה בריצה חדשה לא מנקה את מצב הטעינה ולא מציגה שגיאה מעל הריצה החדשה
+                if (currentTab._viewGen !== viewGen && !currentTab._closed) return;
                 currentTab.isRendering = false;
                 if (targetTabIndex !== activeTabIndex) return;
                 previewArea.innerHTML = "<div class='print-page'><h3>שגיאה בטעינת הספר.</h3></div>";
@@ -18523,7 +18600,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
         tab.commentaryContentLoading = true;
         if (isVisible()) renderCommentaryBody(tab);
 
-        loadForRangeGroups(range, (s, e) => loadCommentaryEntriesForRange(tab, s, e)).then(entries => {
+        loadForRangeGroups(range, (s, e) => loadCommentaryEntriesForRange(tab, s, e, () => tab.commentaryReqToken !== myToken)).then(entries => {
             if (tab.commentaryReqToken !== myToken) return; // בקשה מיושנת (הוחלפה בבקשה חדשה) - התעלם
             tab.commentaryEntries = entries;
             tab.commentaryContentLoading = false;
@@ -18538,7 +18615,9 @@ async function paginateContent(htmlContent, targetTabIndex) {
 
     // מבצעת בפועל את שתי הקריאות (getLinks + getLinkContent ב"אצוות" של עד 25) ומחזירה מערך
     // שטוח של {sourceLine, targetTitle, targetHeRef, content} - מסונן למפרשים הפעילים בלבד.
-    async function loadCommentaryEntriesForRange(tab, startLine, endLine) {
+    // isStale (אופציונלי): מחזירה true אם הבקשה הוחלפה בבקשה חדשה - אז לא ממשיכים לשלוף אצוות נוספות
+    // מאוצריא (התוצאה בכל מקרה נזרקת ע"י בדיקת ה-token אצל הקורא).
+    async function loadCommentaryEntriesForRange(tab, startLine, endLine, isStale) {
         // חלון ה-API מוגבל ל-200 שורות - שני עמודים אמורים תמיד להיכנס בנוחות, אך גוזרים
         // בזהירות ליתר ביטחון בספר עם עמודים חריגים בגודלם.
         const clampedEnd = Math.min(endLine, startLine + 199);
@@ -18552,7 +18631,8 @@ async function paginateContent(htmlContent, targetTabIndex) {
         });
         const links = (data && data.links) || [];
         if (links.length === 0) return [];
-        return fetchLinkContents(links);
+        if (isStale && isStale()) return [];
+        return fetchLinkContents(links, isStale);
     }
 
     // מרעננת את לשונית "קישורים" (הפניות/תרגומים - לא מפרשים) - אותו עיקרון קאש+דיבאונס-בקשה
@@ -18574,7 +18654,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
         tab.linksContentLoading = true;
         renderCommentaryBody(tab);
 
-        loadForRangeGroups(range, (s, e) => loadNonCommentaryLinksForRange(tab, s, e)).then(entries => {
+        loadForRangeGroups(range, (s, e) => loadNonCommentaryLinksForRange(tab, s, e, () => tab.linksReqToken !== myToken)).then(entries => {
             if (tab.linksReqToken !== myToken) return;
             tab.linksEntries = entries;
             tab.linksContentLoading = false;
@@ -18590,7 +18670,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
 
     // כמו loadCommentaryEntriesForRange, אבל בלי סינון connectionTypes/targetTitles (כל
     // הקישורים בטווח) ואז מסננת בצד הלקוח רק את מה שאינו מפרש (isCommentary === false).
-    async function loadNonCommentaryLinksForRange(tab, startLine, endLine) {
+    async function loadNonCommentaryLinksForRange(tab, startLine, endLine, isStale) {
         const clampedEnd = Math.min(endLine, startLine + 199);
         const { data } = await Otzaria.call('library.getLinks', {
             bookId: tabBookId(tab),
@@ -18600,14 +18680,16 @@ async function paginateContent(htmlContent, targetTabIndex) {
         const allLinks = (data && data.links) || [];
         const links = allLinks.filter(l => l.isCommentary === false);
         if (links.length === 0) return [];
-        return fetchLinkContents(links);
+        if (isStale && isStale()) return [];
+        return fetchLinkContents(links, isStale);
     }
 
     // משותפת לשתי הלשוניות (מפרשים/קישורים) - שולפת תוכן בפועל עבור מערך links (מ-getLinks) דרך
     // library.getLinkContent, באצוות של עד 25 (מגבלת ה-API), ומחזירה מערך שטוח עם התוכן ממוזג.
-    async function fetchLinkContents(links) {
+    async function fetchLinkContents(links, isStale) {
         const contentByIndex = new Array(links.length).fill(null);
         for (let i = 0; i < links.length; i += 25) {
+            if (isStale && isStale()) return []; // הבקשה הוחלפה - לא שולפים את שאר האצוות
             const batch = links.slice(i, i + 25);
             const { data: contentData } = await Otzaria.call('library.getLinkContent', {
                 links: batch.map(l => ({
