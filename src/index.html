@@ -7011,6 +7011,12 @@ function buildBookDOM() {
             for (const src of srcs) await loadExportScript(src);
         }
 
+        // שחרור כתובת ה-Blob של קובץ שיוצא: ההורדה מתחילה מיד בלחיצה, אבל חלון "שמור בשם" של המערכת
+        // עלול להישאר פתוח זמן רב - לכן משחררים רק אחרי 10 דקות (ולא מיד), כדי שהקובץ הגדול לא יישאר בזיכרון לנצח.
+        function scheduleBlobUrlRelease(url) {
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 10 * 60 * 1000);
+        }
+
         async function exportPdfFromModal() {
             const tab = tabs[activeTabIndex];
             if (!tab || tab.isNewBookTab || !tab.cachedPreview) {
@@ -7083,6 +7089,7 @@ function buildBookDOM() {
                 a.href = URL.createObjectURL(blob);
                 a.download = (tab.title || 'ספר') + '.pdf';
                 a.click();
+                scheduleBlobUrlRelease(a.href);
 
                 setPrintExportStatus('הושלם! (' + (pdfBytes.length / 1024).toFixed(0) + ' KB)');
             } catch (err) {
@@ -7340,6 +7347,7 @@ function buildBookDOM() {
                 a.href = URL.createObjectURL(blob);
                 a.download = String(tab.title || 'ספר').replace(/[\\/:*?"<>|]+/g, '-').trim() + (docxMode === 'edit' ? ' (לעריכה)' : '') + '.docx';
                 a.click();
+                scheduleBlobUrlRelease(a.href);
                 setPrintExportStatus('הושלם! (' + (res.bytes.length / 1024).toFixed(0) + ' KB)' + (notes.length ? ' — ' + notes.join(' ') : ''));
             } catch (err) {
                 console.error('יצוא Word נכשל', err);
@@ -7381,24 +7389,21 @@ function updateBookViewPages(skipPanReset) {
             // מתוך nextBookPage/prevBookPage), כדי שדפדוף עם החיצים לא ימרכז אוטומטית
             if (!skipPanReset) resetBookPanY();
 
+            // כותבים ל-DOM רק ערכים שבפועל שונים ממה שכבר שם (השוואה מול מצב ה-DOM עצמו, לא מול מטמון -
+            // כך שגם שינוי ישיר של class/style במקום אחר, כמו ב-nextBookPage/prevBookPage, לא יוצר ערך ישן).
+            // בדפדוף סמוך משתנים רק עלים בודדים, והשאר נשארים ללא כתיבה.
             leaves.forEach((leaf, index) => {
                 // קביעת מצב הדפדוף והסדר בערמה
-                if (index < currentLeaf) {
-                    leaf.classList.add('flipped');
-                    leaf.style.zIndex = index;
-                } else {
-                    leaf.classList.remove('flipped');
-                    leaf.style.zIndex = leaves.length - index;
-                }
+                const flipped = index < currentLeaf;
+                if (leaf.classList.contains('flipped') !== flipped) leaf.classList.toggle('flipped', flipped);
+                const z = String(flipped ? index : leaves.length - index);
+                if (leaf.style.zIndex !== z) leaf.style.zIndex = z;
 
                 // --- פתרון העומס (אופטימיזציה) ---
                 // מציג רק 3 דפים אחורה ו-3 דפים קדימה. כל שאר הדפים מוסתרים לחלוטין
                 // כדי לשחרר את העומס מהמעבד הגרפי של הדפדפן.
-                if (index >= currentLeaf - 5 && index <= currentLeaf + 4) {
-                    leaf.style.display = 'block';
-                } else {
-                    leaf.style.display = 'none';
-                }
+                const display = (index >= currentLeaf - 5 && index <= currentLeaf + 4) ? 'block' : 'none';
+                if (leaf.style.display !== display) leaf.style.display = display;
             });
 
             // עדכון לחצני הניווט הצפים

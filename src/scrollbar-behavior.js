@@ -624,9 +624,19 @@
             // ScrollHeight can change when list items or their direct content
             // resize (for example after a thumbnail/font finishes loading),
             // even while the scroll viewport itself keeps the same height.
-            for (const child of state.element.children) {
-                resizeObserver.observe(child);
+            // Children that were removed are explicitly unobserved, so replacing
+            // a list does not leave an ever-growing set of observed targets.
+            const current = new Set(state.element.children);
+            const previous = state.observedChildren;
+            if (previous) {
+                for (const child of previous) {
+                    if (!current.has(child)) resizeObserver.unobserve(child);
+                }
             }
+            for (const child of current) {
+                if (!previous || !previous.has(child)) resizeObserver.observe(child);
+            }
+            state.observedChildren = current;
         }
 
         const mutationObserver = new MutationObserver(() => {
