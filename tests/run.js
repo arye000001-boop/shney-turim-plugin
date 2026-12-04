@@ -42,6 +42,14 @@ for (const r of refs) {
   ok(fs.existsSync(path.join(SRC, r)), 'קובץ מופנה חסר בחבילה: src/' + r);
 }
 
+// ---------- 2ב. חוקי :has על body/root (איטיים) ----------
+section('חוקי CSS איטיים');
+{
+  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const bad = [...css.matchAll(/(?:^|[,{}\s])(?:body|html|:root)(?:[.#][\w-]+)*:has\(/g)];
+  ok(bad.length === 0, 'נמצאו ' + bad.length + ' חוקי :has() שעוגנים על body/html/root: כל שינוי DOM במסמך מחשב אותם מחדש בעלות שגדלה עם גודל המסמך (האטה ריבועית בעימוד). השתמשו במחלקה על ה-body במקום.');
+}
+
 // ---------- 3. ניקוי HTML (sanitizeAndBalanceTags) ----------
 section('sanitizeAndBalanceTags');
 const ast = acorn.parse(main, { ecmaVersion: 2022, sourceType: 'script' });

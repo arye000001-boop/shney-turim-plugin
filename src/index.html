@@ -307,7 +307,7 @@
         .icon-btn svg { width: 24px; height: 24px; fill: currentColor; }
 
         /* מילוי אייקון תצוגה מפוצלת כשהתצוגה המפוצלת פעילה בפועל */
-        body:has(#split-view-wrapper.split-active) #btn-split-view .split-view-icon-half { fill: #212121; }
+        body.split-view-active #btn-split-view .split-view-icon-half { fill: #212121; }
 
         /* מצב "פעיל" (מסומן) לכפתורי סרגל כלים בודדים (למשל חלונית מפרשים פתוחה) - אותו עיצוב
            בדיוק כמו .drawer-icon-btn.active למעלה, לשמירה על עקביות חזותית באפליקציה */
@@ -1401,7 +1401,7 @@
         }
         .toolbar-nav-center.nav-center-hidden { display: none; }
         body.split-pane-b .toolbar-nav-center,
-        body:has(#split-view-wrapper.split-active) .toolbar-nav-center { display: none !important; }
+        body.split-view-active .toolbar-nav-center { display: none !important; }
         .toolbar-nav-center.nav-center-empty .nav-heading-title-wrap,
         .toolbar-nav-center.nav-center-empty .nav-heading-btn { visibility: hidden; }
 
@@ -13375,6 +13375,15 @@ function searchInBook() {
         // trimFootnotesToFitPage למטה). ה-text כאן הוא רק החלק שנותר להצגה, לא הטקסט המלא של ההערה.
         // שורת ההמשך הזו מוצגת תמיד ראשונה בבלוק ההערות של העמוד הנוכחי - גם אם אין בעמוד הזה שום
         // הפניה חדשה - כדי שהערה ארוכה תמשיך ברצף על פני כמה עמודים במקום להיחתך/להיעלם.
+        // מעדכן את target כך שיכיל עותקים של source[0..count-1], מתוך המצב הקודם (state.n): מוסיף/מסיר רק את
+        // ההפרש. התוצאה זהה לגמרי ל-"innerHTML='' ושיבוט מחדש של source[0..count-1]", ולכן סדר בדיקות
+        // ה-overflow והמצב שבו נמדד כל ניסיון נשארים בדיוק כמו קודם - רק שבכל ניסיון נוצרים/נמחקים הרבה פחות צמתים
+        // (והדפדפן מחשב סגנון/פריסה מחדש רק לצמתים שהשתנו). חובה: target ריק כש-state.n === 0, ואף אחד אחר לא נוגע בו.
+        function setPrefixClones(target, source, state, count) {
+            while (state.n > count) { target.removeChild(target.lastChild); state.n--; }
+            while (state.n < count) { target.appendChild(source[state.n].cloneNode(true)); state.n++; }
+        }
+
         function syncPageFootnotes(container, footnotesMap, carryEntry) {
             const refs = container.querySelectorAll('sup.footnote-ref');
             let block = container.querySelector(':scope > .page-footnotes-block');
@@ -13726,14 +13735,13 @@ async function paginateContent(htmlContent, targetTabIndex) {
                             let low = 0;
                             let high = children.length;
                             let splitIdx = 0;
+                            fitClone.innerHTML = '';
+                            const fitState = { n: 0 };
 
                             while (low <= high) {
                                 let mid = Math.floor((low + high) / 2);
                                 
-                                fitClone.innerHTML = '';
-                                for (let i = 0; i < mid; i++) {
-                                    fitClone.appendChild(children[i].cloneNode(true));
-                                }
+                                setPrefixClones(fitClone, children, fitState, mid);
                                 // סנכרון בלוק ההערות לפי הניסיון הנוכחי בדיוק (mid) - לא לפי הפסקה
                                 // המלאה שנבדקה פסימית בתחילת הטיפול. בלי זה, הפניה להערה שנמצאת
                                 // בהמשך הפסקה (אחרי mid, ולכן עדיין לא כלולה בניסיון) הייתה "שומרת
@@ -13780,12 +13788,11 @@ async function paginateContent(htmlContent, targetTabIndex) {
                                         fitClone.appendChild(subFitClone);
 
                                         let subLow = 0, subHigh = subChildren.length, subSplitIdx = 0;
+                                        subFitClone.innerHTML = '';
+                                        const subState = { n: 0 };
                                         while (subLow <= subHigh) {
                                             const subMid = Math.floor((subLow + subHigh) / 2);
-                                            subFitClone.innerHTML = '';
-                                            for (let i = 0; i < subMid; i++) {
-                                                subFitClone.appendChild(subChildren[i].cloneNode(true));
-                                            }
+                                            setPrefixClones(subFitClone, subChildren, subState, subMid);
                                             syncPageFootnotes(measureContainer, targetTab.footnotes, footnoteCarry);
                                             if (!isOverflowing(measureContainer)) {
                                                 subSplitIdx = subMid;
@@ -13873,10 +13880,11 @@ async function paginateContent(htmlContent, targetTabIndex) {
                                     targetTab.footnotes[newRefId] = previewWords;
 
                                     let extLow = splitIdx, extHigh = children.length, extSplit = splitIdx;
+                                    fitClone.innerHTML = '';
+                                    const extState = { n: 0 };
                                     while (extLow <= extHigh) {
                                         const emid = Math.floor((extLow + extHigh) / 2);
-                                        fitClone.innerHTML = '';
-                                        for (let i = 0; i < emid; i++) fitClone.appendChild(children[i].cloneNode(true));
+                                        setPrefixClones(fitClone, children, extState, emid);
                                         syncPageFootnotes(measureContainer, targetTab.footnotes, footnoteCarry);
                                         if (!isOverflowing(measureContainer)) {
                                             extSplit = emid;
@@ -19346,6 +19354,9 @@ async function paginateContent(htmlContent, targetTabIndex) {
             grabDom();
             initResizer(); // קריאה עצלה (lazy) - ה-DOM כבר בטוח קיים במלואו בשלב הזה (בתגובה ללחיצה)
             wrapperEl.classList.add('split-active');
+            // מחלקה על ה-body במקום :has(#split-view-wrapper.split-active) ב-CSS: חוקי :has על body גורמים לחישוב מחדש
+            // יקר בכל שינוי DOM במסמך (כולל כל ניסיון מדידה בעימוד), בעלות שגדלה עם גודל המסמך.
+            document.body.classList.add('split-view-active');
             paneAEl.style.display = '';
             paneBEl.style.display = '';
             applySplitRatio();
@@ -19359,6 +19370,7 @@ async function paginateContent(htmlContent, targetTabIndex) {
         function collapseToOnly(pane) {
             grabDom();
             wrapperEl.classList.remove('split-active');
+            document.body.classList.remove('split-view-active');
             clearSplitRatio();
             if (pane === 'A') {
                 paneAEl.style.display = '';

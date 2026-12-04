@@ -1,0 +1,9 @@
+{
+  "name": "otzaria-two-columns-perf-harness",
+  "private": true,
+  "description": "הרצת התוסף בדפדפן אמיתי מול אוצריא מדומה: השוואת עימוד בין גרסאות ומדידת ביצועים",
+  "dependencies": {
+    "@sparticuz/chromium": "*",
+    "puppeteer-core": "*"
+  }
+}
